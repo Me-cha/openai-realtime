@@ -2,8 +2,8 @@ import { useState, useRef, useEffect } from "react";
 import { Button, Box } from "@mui/material";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import PauseIcon from "@mui/icons-material/Pause";
-import AudioVisualizer from "./AudioVisualizer";
 import PropTypes from "prop-types";
+import AudioVisualizer from "./AudioVisualizerComponent";
 
 const AudioPlayer = ({ audioUrl }) => {
   const [isPlaying, setIsPlaying] = useState(false);

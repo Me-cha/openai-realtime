@@ -1,0 +1,17 @@
+{
+  "name": "openai-realtime",
+  "version": "1.0.0",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "nodemon index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^10.0.0",
+    "express": "^4.17.1",
+    "node-fetch": "^3.0.0",
+    "uuid": "^8.3.2",
+    "ws": "^7.4.6"
+  }
+}

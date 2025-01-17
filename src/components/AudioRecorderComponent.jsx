@@ -2,8 +2,8 @@ import { useState, useRef } from "react";
 import { Button, Box } from "@mui/material";
 import MicIcon from "@mui/icons-material/Mic";
 import StopIcon from "@mui/icons-material/Stop";
-import AudioVisualizer from "./AudioVisualizer";
 import PropTypes from "prop-types";
+import AudioVisualizer from "./AudioVisualizerComponent";
 
 const AudioRecorder = ({ onRecordingComplete }) => {
   const [isRecording, setIsRecording] = useState(false);
