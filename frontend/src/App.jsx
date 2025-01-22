@@ -6,7 +6,7 @@ import ChatIcon from "@mui/icons-material/Chat";
 import CircularAudioVisualizer from "./components/CircularAudioVisualizerComponent";
 import AudioControls from "./components/AudioControlsComponent";
 import ChatHistory from "./components/ChatHistoryComponent";
-import { createBotConfigTwo } from "./BotConfig/config";
+import { createBotConfigVasuliAgent } from "./BotConfig/config";
 
 const pulseAnimation = keyframes`
   0% { transform: scale(1); opacity: 0.8; }
@@ -133,7 +133,7 @@ function App() {
     };
   };
 
-  const [botConfig] = useState(() => createBotConfigTwo());
+  const [botConfig] = useState(() => createBotConfigVasuliAgent());
   const initWebRTC = async () => {
     try {
       setIsProcessing(true);
@@ -184,8 +184,8 @@ function App() {
       await peerConnection.current.setLocalDescription(offer);
 
       const baseUrl = "https://api.openai.com/v1/realtime";
-      // const model = "gpt-4o-realtime-preview-2024-12-17";
-      const model = "gpt-4o-mini-realtime-preview-2024-12-17";
+      const model = "gpt-4o-realtime-preview-2024-12-17";
+      // const model = "gpt-4o-mini-realtime-preview-2024-12-17";
 
       const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
         method: "POST",
@@ -207,7 +207,7 @@ function App() {
         type: "response.create",
         response: {
           modalities: ["text", "audio"],
-          instructions: botConfig.system_prompt,
+          // instructions: botConfig.system_prompt,
         },
       };
 
