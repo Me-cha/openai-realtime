@@ -47,7 +47,8 @@ function App() {
 
   const createSession = async () => {
     try {
-      const response = await fetch("http://localhost:3000/session");
+      const baseUrl = import.meta.env.VITE_APP_SESSION_BASE_URL;
+      const response = await fetch(baseUrl);
       const data = await response.json();
       setEphemeralKey(data.client_secret.value);
     } catch (error) {
@@ -183,9 +184,8 @@ function App() {
       });
       await peerConnection.current.setLocalDescription(offer);
 
-      const baseUrl = "https://api.openai.com/v1/realtime";
-      const model = "gpt-4o-realtime-preview-2024-12-17";
-      // const model = "gpt-4o-mini-realtime-preview-2024-12-17";
+      const baseUrl = import.meta.env.VITE_APP_OPENAI_BASE_URL;
+      const model = import.meta.env.VITE_APP_OPENAI_MODEL;
 
       const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
         method: "POST",
