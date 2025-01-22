@@ -1,8 +1,18 @@
-import { useState, useEffect } from "react";
+// App.jsx
+import { useEffect, useState, useRef } from "react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
-import { Container, Box, Typography, CssBaseline, Paper } from "@mui/material";
-import AudioRecorder from "./components/AudioRecorderComponent";
-import AudioPlayer from "./components/AudioPlayerComponent";
+import { Box, Drawer, CssBaseline, Fab, keyframes } from "@mui/material";
+import ChatIcon from "@mui/icons-material/Chat";
+import CircularAudioVisualizer from "./components/CircularAudioVisualizerComponent";
+import AudioControls from "./components/AudioControlsComponent";
+import ChatHistory from "./components/ChatHistoryComponent";
+import { createBotConfigTwo } from "./BotConfig/config";
+
+const pulseAnimation = keyframes`
+  0% { transform: scale(1); opacity: 0.8; }
+  50% { transform: scale(1.05); opacity: 1; }
+  100% { transform: scale(1); opacity: 0.8; }
+`;
 
 const darkTheme = createTheme({
   palette: {
@@ -11,200 +21,398 @@ const darkTheme = createTheme({
     secondary: { main: "#00BCD4" },
     background: { default: "#0A0A0A", paper: "rgba(30, 30, 30, 0.8)" },
   },
-  components: {
-    MuiButton: {
-      styleOverrides: {
-        root: {
-          borderRadius: "12px",
-          textTransform: "none",
-          padding: "10px 24px",
-          fontSize: "1rem",
-        },
-      },
-    },
-    MuiPaper: {
-      styleOverrides: {
-        root: {
-          backdropFilter: "blur(10px)",
-          background: "rgba(30, 30, 30, 0.8)",
-        },
-      },
-    },
-  },
 });
 
 function App() {
-  const [responseAudioUrl, setResponseAudioUrl] = useState(null);
+  const [ephemeralKey, setEphemeralKey] = useState(null);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isConversationStarted, setIsConversationStarted] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatHistory, setChatHistory] = useState([]);
+  const [audioData, setAudioData] = useState(new Array(360).fill(0));
+  const [responseAudioData, setResponseAudioData] = useState(
+    new Array(360).fill(0)
+  );
 
-  async function init() {
+  const peerConnection = useRef(null);
+  const dataChannel = useRef(null);
+  const audioContext = useRef(null);
+  const userAnalyser = useRef(null);
+  const responseAnalyser = useRef(null);
+  const mediaStream = useRef(null);
+  const animationFrame = useRef(null);
+  const audioElement = useRef(null);
+
+  const createSession = async () => {
     try {
-      // Get an ephemeral key from your server
-      const tokenResponse = await fetch("http://localhost:3000/session");
-      const data = await tokenResponse.json();
-      const EPHEMERAL_KEY = data.client_secret.value;
-
-      // Create a peer connection
-      const pc = new RTCPeerConnection();
-
-      // Set up remote audio playback
-      const audioEl = document.createElement("audio");
-      audioEl.autoplay = true;
-      pc.ontrack = (e) => (audioEl.srcObject = e.streams[0]);
-
-      // Add local audio track from the microphone
-      const ms = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-      });
-      pc.addTrack(ms.getTracks()[0]);
-
-      // Create a data channel for events
-      const dc = pc.createDataChannel("oai-events");
-      dc.addEventListener("message", (e) => {
-        console.log("Real-time event:", e.data);
-      });
-
-      // Start session with SDP
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-
-      const baseUrl = "https://api.openai.com/v1/realtime";
-      const model = "gpt-4o-mini-realtime-preview-2024-12-17";
-      const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
-        method: "POST",
-        body: offer.sdp,
-        headers: {
-          Authorization: `Bearer ${EPHEMERAL_KEY}`,
-          "Content-Type": "application/sdp",
-        },
-      });
-
-      const answer = {
-        type: "answer",
-        sdp: await sdpResponse.text(),
-      };
-      await pc.setRemoteDescription(answer);
-
-      console.log("WebRTC connection established");
+      const response = await fetch("http://localhost:3000/session");
+      const data = await response.json();
+      setEphemeralKey(data.client_secret.value);
     } catch (error) {
-      console.error("Error initializing WebRTC:", error);
+      console.error("Error creating session:", error);
     }
-  }
+  };
 
-  const handleRecordingComplete = async (audioBlob) => {
+  const setupAudioAnalysis = (stream, isUserAudio = true) => {
+    const context = new AudioContext();
+    const analyser = context.createAnalyser();
+    analyser.fftSize = 1024;
+
+    const source = context.createMediaStreamSource(stream);
+    source.connect(analyser);
+
+    if (isUserAudio) {
+      audioContext.current = context;
+      userAnalyser.current = analyser;
+    } else {
+      responseAnalyser.current = analyser;
+    }
+
+    const dataArray = new Uint8Array(analyser.frequencyBinCount);
+    const updateVisualization = () => {
+      analyser.getByteTimeDomainData(dataArray);
+      const normalizedData = Array.from(dataArray)
+        .map((value) => value / 128.0 - 1.0)
+        .filter((_, i) => i % 3 === 0)
+        .slice(0, 360);
+
+      if (isUserAudio) {
+        setAudioData(normalizedData);
+      } else {
+        setResponseAudioData(normalizedData);
+      }
+
+      animationFrame.current = requestAnimationFrame(updateVisualization);
+    };
+
+    updateVisualization();
+  };
+
+  const setupAudioPlayback = (stream) => {
+    if (!audioElement.current) {
+      audioElement.current = new Audio();
+    }
+
+    audioElement.current.srcObject = stream;
+    audioElement.current.autoplay = true;
+    audioElement.current.playsInline = true;
+
+    // Enable audio output
+    if (audioElement.current.setSinkId) {
+      audioElement.current.setSinkId("default").catch((error) => {
+        console.warn("Error setting audio output:", error);
+      });
+    }
+
+    // Ensure audio starts playing
+    audioElement.current.play().catch((error) => {
+      console.error("Error playing audio:", error);
+    });
+
+    // Monitor audio state
+    audioElement.current.onplay = () => {
+      console.log("Audio playback started");
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          type: "assistant",
+          text: "AI is speaking...",
+          timestamp: new Date().toISOString(),
+        },
+      ]);
+    };
+
+    audioElement.current.onended = () => {
+      console.log("Audio playback ended");
+    };
+
+    audioElement.current.onerror = (error) => {
+      console.error("Audio playback error:", error);
+    };
+  };
+
+  const [botConfig] = useState(() => createBotConfigTwo());
+  const initWebRTC = async () => {
     try {
       setIsProcessing(true);
 
-      // Convert the recorded audio Blob to Base64 or directly send it as FormData
-      const formData = new FormData();
-      formData.append("file", audioBlob, "audio.webm");
+      const configuration = {
+        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+      };
 
-      // Send audio to the real-time API (modify endpoint as needed)
-      const response = await fetch("https://api.openai.com/v1/realtime/audio", {
-        method: "POST",
-        body: formData,
-        headers: {
-          Authorization: `Bearer YOUR_API_KEY`,
-        },
+      peerConnection.current = new RTCPeerConnection(configuration);
+
+      mediaStream.current = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        echoCancellation: true,
+        noiseSuppression: true,
       });
 
-      if (!response.ok) {
-        throw new Error("Failed to get response from the real-time API");
+      setupAudioAnalysis(mediaStream.current, true);
+
+      mediaStream.current.getTracks().forEach((track) => {
+        peerConnection.current.addTrack(track, mediaStream.current);
+      });
+
+      dataChannel.current =
+        peerConnection.current.createDataChannel("oai-events");
+      dataChannel.current.onmessage = handleDataChannelMessage;
+
+      peerConnection.current.ontrack = (event) => {
+        console.log("Received remote track:", event);
+        const [remoteStream] = event.streams;
+
+        if (remoteStream) {
+          console.log("Setting up remote audio stream");
+          setupAudioAnalysis(remoteStream, false);
+          setupAudioPlayback(remoteStream);
+        }
+      };
+
+      peerConnection.current.oniceconnectionstatechange = () => {
+        console.log(
+          "ICE Connection State:",
+          peerConnection.current.iceConnectionState
+        );
+      };
+
+      const offer = await peerConnection.current.createOffer({
+        offerToReceiveAudio: true,
+      });
+      await peerConnection.current.setLocalDescription(offer);
+
+      const baseUrl = "https://api.openai.com/v1/realtime";
+      // const model = "gpt-4o-realtime-preview-2024-12-17";
+      const model = "gpt-4o-mini-realtime-preview-2024-12-17";
+
+      const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${ephemeralKey}`,
+          "Content-Type": "application/sdp",
+        },
+        body: offer.sdp,
+      });
+
+      if (!sdpResponse.ok) {
+        throw new Error(`SDP exchange failed: ${sdpResponse.statusText}`);
       }
 
-      // Assuming the API returns a URL or Blob for the response audio
-      const responseBlob = await response.blob();
-      const responseAudioUrl = URL.createObjectURL(responseBlob);
+      const answer = { type: "answer", sdp: await sdpResponse.text() };
+      await peerConnection.current.setRemoteDescription(answer);
 
-      setResponseAudioUrl(responseAudioUrl);
-      console.log("Response audio ready to play");
+      const initialMessage = {
+        type: "response.create",
+        response: {
+          modalities: ["text", "audio"],
+          instructions: botConfig.system_prompt,
+        },
+      };
+
+      dataChannel.current.onopen = () => {
+        dataChannel.current.send(JSON.stringify(initialMessage));
+      };
+
+      setIsProcessing(false);
+      console.log("WebRTC connection established");
     } catch (error) {
-      console.error("Error during audio processing:", error);
-    } finally {
+      console.error("Error initializing WebRTC:", error);
       setIsProcessing(false);
     }
   };
 
+  const handleDataChannelMessage = (event) => {
+    try {
+      const message = JSON.parse(event.data);
+      console.log("Received message:", message);
+
+      if (message.type === "text.created") {
+        setChatHistory((prev) => [
+          ...prev,
+          {
+            type: "assistant",
+            text: message.text,
+            timestamp: new Date().toISOString(),
+          },
+        ]);
+      }
+    } catch (error) {
+      console.error("Error handling data channel message:", error);
+    }
+  };
+
+  const startConversation = async () => {
+    if (!ephemeralKey) {
+      await createSession();
+    }
+    setIsConversationStarted(true);
+    await initWebRTC();
+  };
+
+  const stopConversation = () => {
+    if (animationFrame.current) {
+      cancelAnimationFrame(animationFrame.current);
+    }
+    if (mediaStream.current) {
+      mediaStream.current.getTracks().forEach((track) => track.stop());
+    }
+    if (peerConnection.current) {
+      peerConnection.current.close();
+    }
+    if (audioContext.current) {
+      audioContext.current.close();
+    }
+    if (dataChannel.current) {
+      dataChannel.current.close();
+    }
+    if (audioElement.current) {
+      audioElement.current.srcObject = null;
+    }
+
+    setIsConversationStarted(false);
+    setIsRecording(false);
+    setAudioData(new Array(360).fill(0));
+    setResponseAudioData(new Array(360).fill(0));
+  };
+
+  const handleRecordingToggle = () => {
+    if (!isMuted) {
+      setIsRecording(!isRecording);
+      if (!isRecording && dataChannel.current) {
+        const message = {
+          type: "speech.start",
+          speech: {
+            modalities: ["audio"],
+          },
+        };
+        dataChannel.current.send(JSON.stringify(message));
+      } else if (isRecording && dataChannel.current) {
+        const message = {
+          type: "speech.end",
+        };
+        dataChannel.current.send(JSON.stringify(message));
+      }
+    }
+  };
+
+  const toggleMute = () => {
+    if (mediaStream.current) {
+      mediaStream.current.getAudioTracks().forEach((track) => {
+        track.enabled = !track.enabled;
+      });
+    }
+    setIsMuted(!isMuted);
+  };
+
   useEffect(() => {
-    init();
+    return () => {
+      stopConversation();
+    };
   }, []);
 
   return (
     <ThemeProvider theme={darkTheme}>
       <CssBaseline />
-      <Container maxWidth="md">
+      <Box
+        sx={{
+          minHeight: "100vh",
+          background:
+            "radial-gradient(circle at center, #1A1A1A 0%, #0A0A0A 100%)",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          position: "relative",
+          overflow: "hidden",
+          "&::before": {
+            content: '""',
+            position: "absolute",
+            width: "200%",
+            height: "200%",
+            background:
+              "radial-gradient(circle at center, rgba(76, 175, 80, 0.1) 0%, transparent 50%)",
+            animation: `${pulseAnimation} 4s ease-in-out infinite`,
+          },
+        }}
+      >
         <Box
           sx={{
-            minHeight: "100vh",
-            py: 6,
+            position: "relative",
+            width: "400px",
+            height: "400px",
             display: "flex",
-            flexDirection: "column",
-            gap: 4,
+            alignItems: "center",
+            justifyContent: "center",
           }}
         >
-          <Typography
-            variant="h3"
-            component="h1"
-            align="center"
-            gutterBottom
-            sx={{
-              fontWeight: 700,
-              background: "linear-gradient(45deg, #4CAF50, #00BCD4)",
-              backgroundClip: "text",
-              textFillColor: "transparent",
-              WebkitBackgroundClip: "text",
-              WebkitTextFillColor: "transparent",
-              mb: 4,
-            }}
-          >
-            Real-Time AI Voice Assistant
-          </Typography>
+          <CircularAudioVisualizer
+            audioData={responseAudioData}
+            size={400}
+            color="#00BCD4"
+            processing={isProcessing}
+          />
 
-          <Paper
-            elevation={24}
-            sx={{
-              p: 4,
-              borderRadius: 4,
-              background: "rgba(30, 30, 30, 0.8)",
-              backdropFilter: "blur(10px)",
-              border: "1px solid rgba(255, 255, 255, 0.1)",
-            }}
-          >
-            <Box sx={{ display: "flex", flexDirection: "column", gap: 4 }}>
-              <Box>
-                <Typography
-                  variant="h6"
-                  gutterBottom
-                  sx={{
-                    color: "#4CAF50",
-                    fontWeight: 600,
-                    mb: 3,
-                  }}
-                >
-                  Your Message
-                </Typography>
-                <AudioRecorder onRecordingComplete={handleRecordingComplete} />
-              </Box>
-
-              <Box>
-                <Typography
-                  variant="h6"
-                  gutterBottom
-                  sx={{
-                    color: "#00BCD4",
-                    fontWeight: 600,
-                    mb: 3,
-                  }}
-                >
-                  AI Response
-                  {isProcessing && " (Processing...)"}
-                </Typography>
-                <AudioPlayer audioUrl={responseAudioUrl} />
-              </Box>
+          {isConversationStarted && (
+            <Box
+              sx={{
+                position: "absolute",
+                bottom: "-100px",
+                left: "50%",
+                transform: "translateX(-50%)",
+                width: "200px",
+                height: "80px",
+              }}
+            >
+              <CircularAudioVisualizer
+                audioData={audioData}
+                size={200}
+                color="#4CAF50"
+                mini
+              />
             </Box>
-          </Paper>
+          )}
+
+          <AudioControls
+            isConversationStarted={isConversationStarted}
+            isRecording={isRecording}
+            isMuted={isMuted}
+            onStartConversation={startConversation}
+            onStopConversation={stopConversation}
+            onToggleMute={toggleMute}
+            setIsRecording={handleRecordingToggle}
+          />
         </Box>
-      </Container>
+
+        <Fab
+          color="primary"
+          aria-label="chat"
+          onClick={() => setIsChatOpen(true)}
+          sx={{
+            position: "fixed",
+            right: 20,
+            bottom: 20,
+            boxShadow: "0 4px 20px rgba(76, 175, 80, 0.4)",
+          }}
+        >
+          <ChatIcon />
+        </Fab>
+
+        <Drawer
+          anchor="right"
+          open={isChatOpen}
+          onClose={() => setIsChatOpen(false)}
+          sx={{
+            "& .MuiDrawer-paper": {
+              width: "320px",
+              backgroundColor: "rgba(20, 20, 20, 0.95)",
+              backdropFilter: "blur(20px)",
+            },
+          }}
+        >
+          <ChatHistory messages={chatHistory} />
+        </Drawer>
+      </Box>
     </ThemeProvider>
   );
 }

@@ -6,6 +6,8 @@ const app = express();
 app.use(cors());
 dotenv.config();
 
+const model = "gpt-4o-mini-realtime-preview-2024-12-17";
+// const model = "gpt-4o-realtime-preview-2024-12-17";
 // An endpoint which would work with the client code above - it returns
 // the contents of a REST API request to this protected endpoint
 app.get("/session", async (req, res) => {
@@ -16,7 +18,7 @@ app.get("/session", async (req, res) => {
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
-      model: "gpt-4o-realtime-preview-2024-12-17",
+      model: model,
       voice: "verse",
     }),
   });
