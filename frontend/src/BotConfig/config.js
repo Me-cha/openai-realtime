@@ -968,3 +968,34 @@ export const createBotConfigVasuliAgent = () => {
     system_prompt: sp_v6,
   };
 };
+
+export const createBotConfigFunctions = () => {
+  return {
+    instructions: `
+    ---
+
+    ### Retailer 1  
+    #### Retailer Details (Verified Facts Only)  
+    - **Retailer ID (Retailer ID):** 123  
+    - **Retailer ka Naam (Name):** Ram Sharma  
+    - **Contact Number (Number):** 9494594945
+    ---
+
+    ### Retailer 2  
+    #### Retailer Details (Verified Facts Only)   
+    - **Retailer ID (Retailer ID):** 456 
+    - **Retailer ka Naam (Name):** Rohit Agarwal  
+    - **Contact Number (Number):** 9494594944
+
+    ---
+
+    ### Retailer 3  
+    #### Retailer Details (Verified Facts Only)    
+    - **Retailer ID (Retailer ID):** 789
+    - **Retailer ka Naam (Name):** Mohit Singh  
+    - **Contact Number (Number):** 9494594946  
+
+    --- 
+    `,
+  };
+};

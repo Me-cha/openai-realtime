@@ -1,4 +1,3 @@
-// App.jsx
 import { useEffect, useState, useRef } from "react";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { Box, Drawer, CssBaseline, Fab, keyframes } from "@mui/material";
@@ -6,7 +5,10 @@ import ChatIcon from "@mui/icons-material/Chat";
 import CircularAudioVisualizer from "./components/CircularAudioVisualizerComponent";
 import AudioControls from "./components/AudioControlsComponent";
 import ChatHistory from "./components/ChatHistoryComponent";
-import { createBotConfigVasuliAgent } from "./BotConfig/config";
+import {
+  retailerDetails,
+  salesManagerSchedules,
+} from "./BotConfig/userDetails";
 
 const pulseAnimation = keyframes`
   0% { transform: scale(1); opacity: 0.8; }
@@ -23,6 +25,9 @@ const darkTheme = createTheme({
   },
 });
 
+const RETAILERS = retailerDetails;
+const SALES_MANAGERS = salesManagerSchedules;
+const isLocal = true;
 function App() {
   const [ephemeralKey, setEphemeralKey] = useState(null);
   const [isRecording, setIsRecording] = useState(false);
@@ -35,6 +40,8 @@ function App() {
   const [responseAudioData, setResponseAudioData] = useState(
     new Array(360).fill(0)
   );
+  const [currentRetailer, setCurrentRetailer] = useState(null);
+  const [connectionError, setConnectionError] = useState(null);
 
   const peerConnection = useRef(null);
   const dataChannel = useRef(null);
@@ -45,14 +52,48 @@ function App() {
   const animationFrame = useRef(null);
   const audioElement = useRef(null);
 
+  const verifyPhoneNumber = (phoneNumber) => {
+    const matchedRetailer = RETAILERS.find(
+      (retailer) => retailer.phone === phoneNumber
+    );
+
+    if (matchedRetailer) {
+      setCurrentRetailer(matchedRetailer);
+      return {
+        isValid: true,
+        retailerName: matchedRetailer.name,
+        overdueAmount: "₹10,000",
+        overdueDays: "15",
+        salesManager: matchedRetailer.salesManager,
+        message: `Namaste ${matchedRetailer.name} Ji. Aapki identity confirm ho gayi hai.`,
+      };
+    }
+    return {
+      isValid: false,
+      message: "Maaf kijiye, aapka number humare records mein nahi mil raha.",
+    };
+  };
+
+  const getSalesManagerSchedule = (managerName) => {
+    return SALES_MANAGERS[managerName] || null;
+  };
+
   const createSession = async () => {
+    const baseUrl = isLocal
+      ? import.meta.env.VITE_APP_SESSION_LOCAL_BASE_URL
+      : import.meta.env.VITE_APP_SESSION_HOSTED_BASE_URL;
     try {
-      const baseUrl = import.meta.env.VITE_APP_SESSION_BASE_URL;
+      if (!baseUrl) {
+        throw new Error("Session base URL is not configured");
+      }
       const response = await fetch(baseUrl);
       const data = await response.json();
       setEphemeralKey(data.client_secret.value);
+      return data.client_secret.value;
     } catch (error) {
       console.error("Error creating session:", error);
+      setConnectionError("Unable to create session. Please try again.");
+      return null;
     }
   };
 
@@ -91,106 +132,76 @@ function App() {
     updateVisualization();
   };
 
-  const setupAudioPlayback = (stream) => {
-    if (!audioElement.current) {
-      audioElement.current = new Audio();
-    }
-
-    audioElement.current.srcObject = stream;
-    audioElement.current.autoplay = true;
-    audioElement.current.playsInline = true;
-
-    // Enable audio output
-    if (audioElement.current.setSinkId) {
-      audioElement.current.setSinkId("default").catch((error) => {
-        console.warn("Error setting audio output:", error);
-      });
-    }
-
-    // Ensure audio starts playing
-    audioElement.current.play().catch((error) => {
-      console.error("Error playing audio:", error);
-    });
-
-    // Monitor audio state
-    audioElement.current.onplay = () => {
-      console.log("Audio playback started");
-      setChatHistory((prev) => [
-        ...prev,
-        {
-          type: "assistant",
-          text: "AI is speaking...",
-          timestamp: new Date().toISOString(),
-        },
-      ]);
-    };
-
-    audioElement.current.onended = () => {
-      console.log("Audio playback ended");
-    };
-
-    audioElement.current.onerror = (error) => {
-      console.error("Audio playback error:", error);
-    };
-  };
-
-  const [botConfig] = useState(() => createBotConfigVasuliAgent());
   const initWebRTC = async () => {
     try {
       setIsProcessing(true);
+      setConnectionError(null);
 
+      // Ensure session key exists
+      const sessionKey = ephemeralKey || (await createSession());
+      if (!sessionKey) {
+        throw new Error("Could not obtain session key");
+      }
+
+      // Configure WebRTC
       const configuration = {
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          {
+            urls: "turn:openrelay.metered.ca:80",
+            username: "openrelayproject",
+            credential: "openrelayproject",
+          },
+        ],
       };
 
+      // Create peer connection
       peerConnection.current = new RTCPeerConnection(configuration);
 
+      // Get user media
       mediaStream.current = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        echoCancellation: true,
-        noiseSuppression: true,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
 
+      // Setup audio analysis
       setupAudioAnalysis(mediaStream.current, true);
 
+      // Add tracks to peer connection
       mediaStream.current.getTracks().forEach((track) => {
         peerConnection.current.addTrack(track, mediaStream.current);
       });
 
+      // Create data channel
       dataChannel.current =
         peerConnection.current.createDataChannel("oai-events");
       dataChannel.current.onmessage = handleDataChannelMessage;
 
+      // Handle remote tracks
       peerConnection.current.ontrack = (event) => {
-        console.log("Received remote track:", event);
         const [remoteStream] = event.streams;
-
         if (remoteStream) {
-          console.log("Setting up remote audio stream");
           setupAudioAnalysis(remoteStream, false);
-          setupAudioPlayback(remoteStream);
         }
       };
 
-      peerConnection.current.oniceconnectionstatechange = () => {
-        console.log(
-          "ICE Connection State:",
-          peerConnection.current.iceConnectionState
-        );
-      };
-
+      // Create and send offer
       const offer = await peerConnection.current.createOffer({
         offerToReceiveAudio: true,
       });
       await peerConnection.current.setLocalDescription(offer);
 
+      // Send SDP to server
       const baseUrl = import.meta.env.VITE_APP_OPENAI_BASE_URL;
       const model = import.meta.env.VITE_APP_OPENAI_MODEL;
 
       const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${ephemeralKey}`,
+          Authorization: `Bearer ${sessionKey}`,
           "Content-Type": "application/sdp",
         },
         body: offer.sdp,
@@ -203,22 +214,26 @@ function App() {
       const answer = { type: "answer", sdp: await sdpResponse.text() };
       await peerConnection.current.setRemoteDescription(answer);
 
-      const initialMessage = {
-        type: "response.create",
-        response: {
-          modalities: ["text", "audio"],
-          // instructions: botConfig.system_prompt,
-        },
-      };
-
+      // Send initial configuration
       dataChannel.current.onopen = () => {
+        const initialMessage = {
+          type: "response.create",
+          response: {
+            modalities: ["text", "audio"],
+            temperature: 0.6,
+            voice: "verse",
+            instructions:
+              "Respond conversationally in Hinglish, maintaining a helpful and professional tone.",
+          },
+        };
         dataChannel.current.send(JSON.stringify(initialMessage));
       };
 
       setIsProcessing(false);
-      console.log("WebRTC connection established");
+      setIsConversationStarted(true);
     } catch (error) {
-      console.error("Error initializing WebRTC:", error);
+      console.error("WebRTC Initialization Error:", error);
+      setConnectionError(error.message || "Connection failed");
       setIsProcessing(false);
     }
   };
@@ -228,18 +243,24 @@ function App() {
       const message = JSON.parse(event.data);
       console.log("Received message:", message);
 
-      if (message.type === "text.created") {
-        setChatHistory((prev) => [
-          ...prev,
-          {
-            type: "assistant",
-            text: message.text,
-            timestamp: new Date().toISOString(),
-          },
-        ]);
+      switch (message.type) {
+        case "text.created": {
+          setChatHistory((prev) => [
+            ...prev,
+            {
+              type: "assistant",
+              text: message.text,
+              timestamp: new Date().toISOString(),
+            },
+          ]);
+          break;
+        }
+
+        default:
+          console.warn("Unhandled message type:", message.type);
       }
     } catch (error) {
-      console.error("Error handling data channel message:", error);
+      console.error("Data channel message error:", error);
     }
   };
 
