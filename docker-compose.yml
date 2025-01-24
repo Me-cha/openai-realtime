@@ -1,0 +1,31 @@
+services:
+  oartai-backend:
+    build: backend
+    container_name: oartai-backend
+    ports:
+      - "3000:3000"
+    networks:
+      - oartai
+    env_file:
+      - ./backend/.env
+    restart: "on-failure"
+  oartai-frontend:
+    build:
+      context: frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_APP_OPENAI_API_KEY: ${VITE_APP_OPENAI_API_KEY}
+        VITE_APP_OPENAI_MODEL: ${VITE_APP_OPENAI_MODEL}
+        VITE_APP_OPENAI_BASE_URL: ${VITE_APP_OPENAI_BASE_URL}
+        VITE_APP_SESSION_HOSTED_BASE_URL: ${VITE_APP_SESSION_HOSTED_BASE_URL}
+        VITE_APP_SESSION_LOCAL_BASE_URL: ${VITE_APP_SESSION_LOCAL_BASE_URL}
+    container_name: oartai-frontend
+    ports:
+      - "5173:5173"
+    networks:
+      - oartai
+    restart: "on-failure"
+
+networks:
+  oartai:
+    driver: bridge
