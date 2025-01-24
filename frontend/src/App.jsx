@@ -43,12 +43,11 @@ function App() {
   const mediaStream = useRef(null);
   const animationFrame = useRef(null);
   const audioElement = useRef(null);
-  let islocal = true;
+
   const createSession = async () => {
     try {
-      const baseUrl = islocal
-        ? import.meta.env.VITE_APP_SESSION_LOCAL_BASE_URL
-        : import.meta.env.VITE_APP_SESSION_HOSTED_BASE_URL;
+      const baseUrl = import.meta.env.VITE_APP_SESSION_LOCAL_BASE_URL;
+      // const baseUrl = import.meta.env.VITE_APP_SESSION_HOSTED_BASE_URL;
       const response = await fetch(baseUrl);
       const data = await response.json();
       setEphemeralKey(data.client_secret.value);
@@ -233,6 +232,7 @@ function App() {
             customer will be a retailer who's calling regarding his invoice and sales manager details available in the system.
   
             #### Guardrails
+            
             - Use polite language.
             - use hinglish language
             - make sure to restrict information regarding to the retailer only.
