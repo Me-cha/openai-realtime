@@ -6,7 +6,6 @@ import ChatIcon from "@mui/icons-material/Chat";
 import CircularAudioVisualizer from "./components/CircularAudioVisualizerComponent";
 import AudioControls from "./components/AudioControlsComponent";
 import ChatHistory from "./components/ChatHistoryComponent";
-import { createBotConfigVasuliAgent } from "./BotConfig/config";
 
 const pulseAnimation = keyframes`
   0% { transform: scale(1); opacity: 0.8; }
@@ -44,10 +43,12 @@ function App() {
   const mediaStream = useRef(null);
   const animationFrame = useRef(null);
   const audioElement = useRef(null);
-
+  let islocal = true;
   const createSession = async () => {
     try {
-      const baseUrl = import.meta.env.VITE_APP_SESSION_BASE_URL;
+      const baseUrl = islocal
+        ? import.meta.env.VITE_APP_SESSION_LOCAL_BASE_URL
+        : import.meta.env.VITE_APP_SESSION_HOSTED_BASE_URL;
       const response = await fetch(baseUrl);
       const data = await response.json();
       setEphemeralKey(data.client_secret.value);
@@ -134,56 +135,61 @@ function App() {
     };
   };
 
-  const [botConfig] = useState(() => createBotConfigVasuliAgent());
   const initWebRTC = async () => {
     try {
       setIsProcessing(true);
 
+      // ICE server configuration
       const configuration = {
-        iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" },
+        ],
       };
 
       peerConnection.current = new RTCPeerConnection(configuration);
 
+      // Get user's audio stream with noise cancellation
       mediaStream.current = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        echoCancellation: true,
-        noiseSuppression: true,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
       });
 
+      // Set up audio visualization
       setupAudioAnalysis(mediaStream.current, true);
 
+      // Add all audio tracks to the peer connection
       mediaStream.current.getTracks().forEach((track) => {
         peerConnection.current.addTrack(track, mediaStream.current);
       });
 
+      // Create data channel for control messages
       dataChannel.current =
         peerConnection.current.createDataChannel("oai-events");
       dataChannel.current.onmessage = handleDataChannelMessage;
 
+      // Handle incoming audio stream
       peerConnection.current.ontrack = (event) => {
         console.log("Received remote track:", event);
         const [remoteStream] = event.streams;
 
         if (remoteStream) {
-          console.log("Setting up remote audio stream");
           setupAudioAnalysis(remoteStream, false);
           setupAudioPlayback(remoteStream);
         }
       };
 
-      peerConnection.current.oniceconnectionstatechange = () => {
-        console.log(
-          "ICE Connection State:",
-          peerConnection.current.iceConnectionState
-        );
-      };
-
+      // Create and send offer
       const offer = await peerConnection.current.createOffer({
         offerToReceiveAudio: true,
+        offerToReceiveVideo: false,
       });
       await peerConnection.current.setLocalDescription(offer);
 
+      // Send offer to server
       const baseUrl = import.meta.env.VITE_APP_OPENAI_BASE_URL;
       const model = import.meta.env.VITE_APP_OPENAI_MODEL;
 
@@ -200,18 +206,39 @@ function App() {
         throw new Error(`SDP exchange failed: ${sdpResponse.statusText}`);
       }
 
+      // Set remote description from answer
       const answer = { type: "answer", sdp: await sdpResponse.text() };
       await peerConnection.current.setRemoteDescription(answer);
 
-      const initialMessage = {
-        type: "response.create",
-        response: {
-          modalities: ["text", "audio"],
-          // instructions: botConfig.system_prompt,
-        },
-      };
-
+      // Send initial message once data channel opens
       dataChannel.current.onopen = () => {
+        const initialMessage = {
+          type: "response.create",
+          response: {
+            modalities: ["text", "audio"],
+            instructions: `
+            #### Role
+            you are Sarvesh and Agent who picked up a call from customer, Greet him and ask for his number for identification.
+  
+            #### Instructions
+            1. Greet the customer.
+            2. Ask for the customer's number.
+            3. check for customer details in the system.
+            4. If the customer is not found, tell him his data is not in system.
+            5. If the customer is found, tell him his details.
+            6. Solve the customers queries from his details.
+            7. End the conversation.
+  
+            #### Customer's role 
+            customer will be a retailer who's calling regarding his invoice and sales manager details available in the system.
+  
+            #### Guardrails
+            - Use polite language.
+            - use hinglish language
+            - make sure to restrict information regarding to the retailer only.
+            `,
+          },
+        };
         dataChannel.current.send(JSON.stringify(initialMessage));
       };
 
@@ -278,9 +305,16 @@ function App() {
   };
 
   const handleRecordingToggle = () => {
-    if (!isMuted) {
+    if (!isMuted && mediaStream.current) {
       setIsRecording(!isRecording);
+
+      // Enable/disable audio tracks based on recording state
+      mediaStream.current.getAudioTracks().forEach((track) => {
+        track.enabled = !isRecording;
+      });
+
       if (!isRecording && dataChannel.current) {
+        // Start speech
         const message = {
           type: "speech.start",
           speech: {
@@ -289,6 +323,7 @@ function App() {
         };
         dataChannel.current.send(JSON.stringify(message));
       } else if (isRecording && dataChannel.current) {
+        // End speech
         const message = {
           type: "speech.end",
         };
