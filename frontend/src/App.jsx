@@ -46,11 +46,9 @@ function App() {
 
   const createSession = async () => {
     try {
-      const baseUrl = import.meta.env.VITE_APP_SESSION_LOCAL_BASE_URL;
-      // const baseUrl = import.meta.env.VITE_APP_SESSION_HOSTED_BASE_URL;
-      const response1 = await fetch(`${baseUrl}/session`);
-      console.log("response1", response1);
-      const response = await fetch('http://localhost:3000/session');
+      // const baseUrl = import.meta.env.VITE_APP_SESSION_LOCAL_BASE_URL;
+      const baseUrl = import.meta.env.VITE_APP_SESSION_HOSTED_BASE_URL;
+      const response = await fetch(`${baseUrl}/session`);
       const data = await response.json();
       setEphemeralKey(data.client_secret.value);
     } catch (error) {
