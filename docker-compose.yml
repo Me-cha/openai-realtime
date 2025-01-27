@@ -22,7 +22,7 @@ services:
     image: cliniq360/oartai-frontend:0.1
     container_name: oartai-frontend
     ports:
-      - "80:5173"
+      - "5173:5173"
     networks:
       - oartai
     restart: "on-failure"
