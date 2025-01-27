@@ -140,6 +140,11 @@ function App() {
 
       setIsProcessing(true);
 
+      // Check if mediaDevices is available
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Media devices API not available.");
+      }
+
       // ICE server configuration
       const configuration = {
         iceServers: [
