@@ -136,6 +136,8 @@ function App() {
 
   const initWebRTC = async () => {
     try {
+      console.log("Initializing WebRTC connection...");
+
       setIsProcessing(true);
 
       // ICE server configuration
@@ -192,6 +194,8 @@ function App() {
       const baseUrl = import.meta.env.VITE_APP_OPENAI_BASE_URL;
       const model = import.meta.env.VITE_APP_OPENAI_MODEL;
 
+      console.log("Sending offer to server...");
+
       const sdpResponse = await fetch(`${baseUrl}?model=${model}`, {
         method: "POST",
         headers: {
@@ -200,6 +204,7 @@ function App() {
         },
         body: offer.sdp,
       });
+      console.log("Response came from the server...");
 
       if (!sdpResponse.ok) {
         throw new Error(`SDP exchange failed: ${sdpResponse.statusText}`);
@@ -274,6 +279,8 @@ function App() {
     if (!ephemeralKey) {
       await createSession();
     }
+    console.log("Starting conversation...");
+
     setIsConversationStarted(true);
     await initWebRTC();
   };
